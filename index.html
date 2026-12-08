@@ -224,6 +224,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
     <label class="full">工程手順（並び順の基準）<select id="eStep"></select></label>
     <label>開始日<input type="date" id="eS"></label>
     <label>終了日<input type="date" id="eE"></label>
+    <p class="full" id="eDays" style="margin:0;font-size:14px;color:var(--sub)"></p>
     <label>進捗 <span id="ePv">0%</span><input type="range" id="eP" min="0" max="100" step="10" style="padding:0"></label>
     <label id="eCL">色<div class="sw" id="eC"></div></label>
   </div>
@@ -264,7 +265,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
   <div class="fg">
     <label class="full">並べ方<select id="tMode"><option value="back">終点（引渡し日）から逆算する</option><option value="fwd">開始日から順に並べる</option></select></label>
     <label><span id="tSL">引渡し日</span><input type="date" id="tS"></label>
-    <label><span id="tDL">内装工期（日）</span><input type="number" id="tD" min="30" max="400" step="5" value="120"></label>
+    <label><span id="tDL">内装工期（実働日）</span><input type="number" id="tD" min="30" max="400" step="5" value="120"></label>
   </div>
   <div id="tplWrap"></div>
   <div class="acts">
@@ -538,14 +539,15 @@ function flatTasks(){return st.tasks.flatMap(t=>t.segs&&t.segs.length?t.segs.map
 function segHTML(t){
   const n=t.segs.length,dl=validD(st.deadline)?toN(st.deadline):null;
   return t.segs.map((g,j)=>{const G=barGeo(g);const ov=dl!==null&&toN(g.end)>dl;
-    return `<div class="gb sg${j===0?' s0':''}${j===n-1?' sl':''}${g.p>=100?' dn':''}${ov?' over':''}" data-id="${esc(t.id)}" data-si="${j}" style="left:${G.left}px;width:${G.width}px;background:${esc(g.c)};${G.vis?'':'display:none'}" title="${esc(g.n)} ${md(g.start)}〜${md(g.end)}（${segDays(g)}日）"><span>${G.width>=30?esc(g.n):''}</span>${G.width>=16?'<div class="h r" data-h="r"></div>':''}</div>`}).join('');
+    return `<div class="gb sg${j===0?' s0':''}${j===n-1?' sl':''}${g.p>=100?' dn':''}${ov?' over':''}" data-id="${esc(t.id)}" data-si="${j}" style="left:${G.left}px;width:${G.width}px;background:${esc(g.c)};${G.vis?'':'display:none'}" title="${esc(g.n)} ${md(g.start)}〜${md(g.end)}（実働${realDays(g.start,g.end)}日）"><span>${G.width>=30?esc(g.n):''}</span>${G.width>=16?'<div class="h r" data-h="r"></div>':''}</div>`}).join('');
 }
 function barGeo(t){
   const s=toN(t.start)-v0,e=toN(t.end)-v0+1;
   const a=Math.max(0,s),b=Math.min(days,e);
   return {vis:b>a,left:a*dw,width:Math.max((b-a)*dw,4),cl:s<0,cr:e>days};
 }
-function lcInfo(t){const n=toN(t.end)-toN(t.start)+1;return `${md(t.start)}〜${md(t.end)}（${n}日）${t.segs&&t.segs.length?` ・${t.segs.length}工程`:''}${t.who?' ・'+esc(t.who):''}`}
+const realDays=(a,b)=>{a=typeof a==='string'?toN(a):a;b=typeof b==='string'?toN(b):b;let c=0;for(let n=a;n<=b;n++)if(!isOff(n))c++;return c};
+function lcInfo(t){return `${md(t.start)}〜${md(t.end)}（実働${realDays(t.start,t.end)}日）${t.segs&&t.segs.length?` ・${t.segs.length}工程`:''}${t.who?' ・'+esc(t.who):''}`}
 function barHTML(t){
   if(t.segs&&t.segs.length)return segHTML(t);
   const g=barGeo(t);if(!g.vis)return '';
@@ -616,10 +618,10 @@ $('inner').addEventListener('pointermove',e=>{
     if(drag.mode==='m'){const ns=nextWork(so[i][0]+d);t.segs[i].start=toS(ns);t.segs[i].end=toS(addWork(ns,dur[i]-1))}
     else{t.segs[i].end=toS(Math.max(so[i][1]+d,so[i][0]))}
     packSegs(t,so,i);
-    syncSegs(t);s=toN(t.start);en=toN(t.end);const g=t.segs[i];lab=`${g.n} ${md(g.start)}〜${md(g.end)}（${segDays(g)}日）　部屋全体 〜${md(t.end)}`;
+    syncSegs(t);s=toN(t.start);en=toN(t.end);const g=t.segs[i];lab=`${g.n} ${md(g.start)}〜${md(g.end)}（実働${realDays(g.start,g.end)}日）　部屋全体 〜${md(t.end)}`;
   }else{
     if(drag.mode==='m'){s+=d;en+=d}else if(drag.mode==='l'){s=Math.min(drag.s0+d,en)}else{en=Math.max(drag.e0+d,s)}
-    drag.t.start=toS(s);drag.t.end=toS(en);lab=`${md(drag.t.start)} 〜 ${md(drag.t.end)}（${en-s+1}日）`;
+    drag.t.start=toS(s);drag.t.end=toS(en);lab=`${md(drag.t.start)} 〜 ${md(drag.t.end)}（実働${realDays(s,en)}日）`;
   }
   updateBar(drag.t);
   const de=drag.mode==='l'?0:workDiff(drag.e0,en);
@@ -650,8 +652,10 @@ $('eSegs').addEventListener('input',e=>{const a=e.target.dataset;if(a.sn!==undef
 $('eSegs').addEventListener('change',e=>{const a=e.target.dataset;if(a.sp!==undefined)eSegList[+a.sp].p=e.target.checked?100:0});
 $('eSegs').addEventListener('click',e=>{const x=e.target.closest('[data-sx]');if(x){eSegList.splice(+x.dataset.sx,1);drawESegs()}});
 $('eSegAdd').onclick=()=>{eSegList.push({n:'新しい工程',d:1,c:PROC_COL[eSegList.length%PROC_COL.length],p:0});drawESegs()};
+const eDaysUpd=()=>{const a=$('eS').value,b=$('eE').value;$('eDays').textContent=validD(a)&&validD(b)&&toN(b)>=toN(a)?`実働 ${realDays(a,b)}日（暦日 ${toN(b)-toN(a)+1}日）`:''};
+['eS','eE'].forEach(id=>$(id).addEventListener('input',eDaysUpd));
 function openEdit(id){
-  cur=st.tasks.find(t=>t.id===id);if(!cur)return;
+  cur=st.tasks.find(t=>t.id===id);if(!cur)return;setTimeout(eDaysUpd,0);
   const sg=!!(cur.segs&&cur.segs.length);$('eSegW').hidden=!sg;$('eE').closest('label').hidden=sg;$('eCL').hidden=sg;$('eP').closest('label').hidden=sg;
   $('eh').textContent=sg?'部屋の工程を編集':'工程の編集';$('eNameL').textContent=sg?'部屋名':'工程名';
   if(sg){eSegList=cur.segs.map(g=>({n:g.n,d:segDays(g),c:g.c,p:g.p||0}));drawESegs()}
@@ -773,7 +777,7 @@ const fname=ext=>`${(st.title||'工程表').replace(/[\\/:*?"<>|]/g,'_')}_${toda
 $('menu').onclick=e=>{
   const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;$('menu').classList.remove('on');
   if(a==='json')saveFile(fname('json'),JSON.stringify({title:st.title,deadline:st.deadline,dlName:st.dlName,sheets:st.sheets},null,1));
-  if(a==='csv'){const q=s=>`"${String(s??'').replace(/"/g,'""')}"`;saveFile(fname('csv'),'﻿'+[['工程表','工程名','担当','開始日','終了日','日数','進捗%'],...st.sheets.flatMap(sh=>sh.tasks.flatMap(t=>t.segs&&t.segs.length?t.segs.map(g=>[sh.name,`${t.name} / ${g.n}`,t.who,g.start,g.end,toN(g.end)-toN(g.start)+1,g.p||0]):[[sh.name,t.name,t.who,t.start,t.end,toN(t.end)-toN(t.start)+1,t.progress||0]]))].map(r=>r.map(q).join(',')).join('\r\n'))}
+  if(a==='csv'){const q=s=>`"${String(s??'').replace(/"/g,'""')}"`;saveFile(fname('csv'),'﻿'+[['工程表','工程名','担当','開始日','終了日','実働日数','暦日数','進捗%'],...st.sheets.flatMap(sh=>sh.tasks.flatMap(t=>t.segs&&t.segs.length?t.segs.map(g=>[sh.name,`${t.name} / ${g.n}`,t.who,g.start,g.end,realDays(g.start,g.end),toN(g.end)-toN(g.start)+1,g.p||0]):[[sh.name,t.name,t.who,t.start,t.end,realDays(t.start,t.end),toN(t.end)-toN(t.start)+1,t.progress||0]]))].map(r=>r.map(q).join(',')).join('\r\n'))}
   if(a==='load')$('fJson').click();
   if(a==='merge'){
     const prev=snap(),grp=new Map(),rest=[];
@@ -1170,11 +1174,11 @@ const GA_STEPS=[
  ['外装検査','元請',21,3]]]
 ];
 const KINDS={
- in:{nm:'内装',steps:null,off:0,base:120,title:'内装工事テンプレート（躯体完了後〜引渡し）',sLabel:'内装開始日（躯体完了・墨出し開始）',dLabel:'内装工期（日）',unit:'部屋',
+ in:{nm:'内装',steps:null,off:0,base:120,title:'内装工事テンプレート（躯体完了後〜引渡し）',sLabel:'内装開始日（躯体完了・墨出し開始）',dLabel:'内装工期（実働日）',unit:'部屋',
    desc:'躯体完了後から引渡しまでの作業を、墨出し→設備墨出し→耐火被覆→区画壁下地→区画壁内設備→SD取付→区画壁ボード→天井内設備→天井下地組→天井内工事→天井ボード→クロス・塗装→床仕上げの手順ごとにまとめています。'},
- ku:{nm:'躯体',steps:KU_STEPS,off:100,base:155,title:'躯体工事テンプレート（着工〜躯体完了）',sLabel:'着工日',dLabel:'躯体工期（日）',unit:'階・工区',
+ ku:{nm:'躯体',steps:KU_STEPS,off:100,base:155,title:'躯体工事テンプレート（着工〜躯体完了）',sLabel:'着工日',dLabel:'躯体工期（実働日）',unit:'階・工区',
    desc:'着工準備から山留め・杭・土工事・基礎・地上躯体・屋上・躯体完了までを手順ごとにまとめています（RC造・S造の中規模建物を想定）。各階のサイクル工程（「各階躯体」の中身）は「部屋・階ごと工程」で階ごとの行として作れます。'},
- ga:{nm:'外装',steps:GA_STEPS,off:200,base:105,title:'外装工事テンプレート（足場〜外構）',sLabel:'外装開始日（外部足場 組立開始）',dLabel:'外装工期（日）',unit:'面・工区',
+ ga:{nm:'外装',steps:GA_STEPS,off:200,base:105,title:'外装工事テンプレート（足場〜外構）',sLabel:'外装開始日（外部足場 組立開始）',dLabel:'外装工期（実働日）',unit:'面・工区',
    desc:'外部足場から外壁下地・外壁材・サッシ・防水・シーリング・外壁仕上げ・足場解体・外構までを手順ごとにまとめています。'}
 };
 const kindOf=n=>n>=200?'ga':n>=100?'ku':'in';
@@ -1224,8 +1228,9 @@ function genTpl(){
   let s0=validD($('tS').value)?toN($('tS').value):toN(todayS());
   const D=Math.max(30,Math.min(400,+$('tD').value||BASE)),k=D/BASE;
   tplRows=[];
-  stepsOf(tKind).forEach(([sn,so,items],si)=>items.forEach(([name,who,o,d])=>{const a=s0+Math.round((so+o)*k);tplRows.push({g:stepLabel(K.off+si),step:K.off+si,name,who,color:tradeColor(who),start:toS(a),end:toS(a+Math.max(1,Math.round(d*k))-1)})}));
-  if(back){const d=s0-Math.max(...tplRows.map(r=>toN(r.end)));tplRows.forEach(r=>{r.start=toS(toN(r.start)+d);r.end=toS(toN(r.end)+d)})}
+  const b0=nextWork(s0),wp=x=>x>=0?addWork(b0,x):moveWork(b0,x);
+  stepsOf(tKind).forEach(([sn,so,items],si)=>items.forEach(([name,who,o,d])=>{const a=wp(Math.round((so+o)*k));tplRows.push({g:stepLabel(K.off+si),step:K.off+si,name,who,color:tradeColor(who),start:toS(a),end:toS(addWork(a,Math.max(1,Math.round(d*k))-1))})}));
+  if(back){const kk=workDiff(Math.max(...tplRows.map(r=>toN(r.end))),s0);tplRows.forEach(r=>shiftWork(r,kk))}
   tplRows.forEach(r=>r.on=keep.has(r.name));
   $('tplWrap').innerHTML=pvTable(tplRows);pvCount($('tplWrap'));
 }
@@ -1264,7 +1269,7 @@ function renderDl(){
   const wk=FT.filter(t=>(+t.progress||0)<100&&toN(t.end)>=T&&toN(t.end)<=T+(7-new Date(T*DAY).getUTCDay())%7).length;
   b.hidden=false;
   b.innerHTML=`<span class="k">${esc(st.dlName||'終点')}　${new Date(D*DAY).getUTCFullYear()}年${wdS(st.deadline)}まで</span>`+
-   (r>=0?`<span class="big">残り${r}<small>日</small></span><span class="k">稼働日 ${work(T,D)}日</span>`:`<span class="big">${-r}<small>日 経過</small></span>`)+
+   (r>=0?`<span class="big">残り実働${work(T,D)}<small>日</small></span><span class="k">暦日 ${r}日</span>`:`<span class="big">${-r}<small>日 経過</small></span>`)+
    (late?`<span class="tg r">期限超過 ${late}件</span>`:'')+(over?`<span class="tg r">終点を超える工程 ${over}件</span>`:'')+(wk?`<span class="tg y">今週が期限 ${wk}件</span>`:'')+
    (!late&&!over&&!wk&&st.tasks.length?`<span class="tg g">遅れなし</span>`:'');
 }
@@ -1289,12 +1294,12 @@ function renderList(){
   function item(t){
     const s=toN(t.start),e=toN(t.end),p=+t.progress||0;let pill,sub='';
     if(p>=100)pill='<span class="pill">完了</span>';
-    else if(e<T)pill=`<span class="pill r">${T-e}日超過</span>`;
+    else if(e<T)pill=`<span class="pill r">実働${Math.max(1,work(e,T))}日超過</span>`;
     else if(e===T)pill='<span class="pill r">今日が期限</span>';
-    else pill=`<span class="pill ${e-T<=7?'y':''}">あと${e-T}日</span>`;
-    if(p<100){if(s>T)sub=`着手 ${wdS(t.start)}（あと${s-T}日）`;else if(p===0)sub=`<span style="color:var(--red);font-weight:700">着手日を過ぎて未着手</span>`;else sub=`進行中 ${p}%`}
+    else pill=`<span class="pill ${e-T<=7?'y':''}">あと実働${work(T,e)}日</span>`;
+    if(p<100){if(s>T)sub=`着手 ${wdS(t.start)}（あと実働${work(T,s-1)}日）`;else if(p===0)sub=`<span style="color:var(--red);font-weight:700">着手日を過ぎて未着手</span>`;else sub=`進行中 ${p}%`}
     const slack=D!==null?D-e:null;
-    return `<div class="it" data-id="${esc(t.id)}" style="--c:${esc(t.color)}"><div class="d">${wdS(t.end)}<small>までに完了</small></div><div><b>${esc(t.name)}</b><div class="meta">${esc(t.who||'')}${t.who?'　':''}${md(t.start)}〜${md(t.end)}（${e-s+1}日・稼働${work(s-1,e)}日）</div><div class="meta">${sub}${slack!==null&&p<100?`　${esc(st.dlName||'終点')}まで${slack>=0?slack+'日前':(-slack)+'日超過'}`:''}</div></div><div class="rt">${pill}<button class="done" data-done="${esc(t.id)}"${t.si!=null?` data-dsi="${t.si}"`:''}>${p>=100?'未完了に戻す':'完了にする'}</button></div></div>`;
+    return `<div class="it" data-id="${esc(t.id)}" style="--c:${esc(t.color)}"><div class="d">${wdS(t.end)}<small>までに完了</small></div><div><b>${esc(t.name)}</b><div class="meta">${esc(t.who||'')}${t.who?'　':''}${md(t.start)}〜${md(t.end)}（実働${realDays(s,e)}日）</div><div class="meta">${sub}${slack!==null&&p<100?`　${esc(st.dlName||'終点')}まで${slack>=0?'実働'+work(e,D)+'日の余裕':'実働'+work(D,e)+'日超過'}`:''}</div></div><div class="rt">${pill}<button class="done" data-done="${esc(t.id)}"${t.si!=null?` data-dsi="${t.si}"`:''}>${p>=100?'未完了に戻す':'完了にする'}</button></div></div>`;
   }
 }
 $('list').addEventListener('click',e=>{
@@ -1443,10 +1448,11 @@ function rmBuild(P){
   if(!its.length)return [];
   const m0=Math.min(...its.map(i=>i.o));const out=[];
   P.rooms.forEach((room,ri)=>{
-    const base=P.start+ri*P.stag,tasks=[];
-    if(P.fine)its.forEach(i=>tasks.push({name:(P.tab?'':`【${room}】`)+i.name,who:i.who,start:toS(base+i.o-m0),end:toS(base+i.o-m0+i.d-1),step:i.si,color:tradeColor(i.who)}));
-    else P.steps.forEach(si=>{const g=its.filter(i=>i.si===si);const a=Math.min(...g.map(i=>i.o)),b=Math.max(...g.map(i=>i.o+i.d));const ws=[...new Set(g.map(i=>i.who.split(/[（・／]/)[0]))].slice(0,3).join('・');
-      tasks.push({name:(P.tab?'':`【${room}】`)+getStep(si)[0],who:ws,start:toS(base+a-m0),end:toS(base+b-m0-1),step:si,color:STEP_COL[si%STEP_COL.length]})});
+    const base=addWork(nextWork(P.start),ri*P.stag),tasks=[];
+    const ws0=i=>addWork(base,i.o-m0),we0=i=>addWork(ws0(i),Math.max(1,i.d)-1);
+    if(P.fine)its.forEach(i=>tasks.push({name:(P.tab?'':`【${room}】`)+i.name,who:i.who,start:toS(ws0(i)),end:toS(we0(i)),step:i.si,color:tradeColor(i.who)}));
+    else P.steps.forEach(si=>{const g=its.filter(i=>i.si===si);const a=Math.min(...g.map(ws0)),b=Math.max(...g.map(we0));const ws=[...new Set(g.map(i=>i.who.split(/[（・／]/)[0]))].slice(0,3).join('・');
+      tasks.push({name:(P.tab?'':`【${room}】`)+getStep(si)[0],who:ws,start:toS(a),end:toS(b),step:si,color:STEP_COL[si%STEP_COL.length]})});
     out.push({room,tasks});
   });
   return out;
@@ -1671,7 +1677,7 @@ function drawPdfPage(c,P){
     c.textAlign='left';c.fillStyle='#1b1d1f';c.font=`700 ${a3?2.7:2.45}px ${FONT}`;
     const badge=Number.isInteger(t.step)?stepBadge(t.step)+' ':'';c.fillText(fitT(c,badge+t.name,lw-3),m+1.5,ry+rowH*0.33);
     c.font=`400 ${a3?2.1:1.95}px ${FONT}`;c.fillStyle='#5d6266';
-    c.fillText(fitT(c,`${md(t.start)}〜${md(t.end)}（${toN(t.end)-toN(t.start)+1}日）${t.who?' '+t.who:''}`,lw-3),m+1.5,ry+rowH*0.74);
+    c.fillText(fitT(c,`${md(t.start)}〜${md(t.end)}（実働${realDays(t.start,t.end)}日）${t.who?' '+t.who:''}`,lw-3),m+1.5,ry+rowH*0.74);
     c.strokeStyle='#e3e5e0';c.lineWidth=0.15;c.beginPath();c.moveTo(m,ry+rowH);c.lineTo(W-m,ry+rowH);c.stroke();
     c.save();c.beginPath();c.rect(clipL,ry,clipR-clipL,rowH);c.clip();
     const bh=rowH*0.58,by=ry+(rowH-bh)/2;
