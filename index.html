@@ -187,6 +187,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
   <button id="selBtn">選択・コピー</button>
   <button id="pasteBtn" hidden>貼り付け</button>
   <button id="undo" disabled>元に戻す</button>
+  <button id="pdfOutBtn">PDFで保存</button>
   <button id="menuBtn" aria-expanded="false">その他 ▾</button>
 </div>
 <div class="bar-tools" style="padding-top:0">
@@ -397,6 +398,18 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
   <label class="opt" style="margin-top:12px"><input type="checkbox" id="adSlide"> 後ろの工程をスライドする</label>
   <p id="adInfo" style="font-size:14px;margin:12px 0 0"></p>
   <div class="acts"><button class="pri" id="adGo">追加する</button><span class="sp"></span><button id="adClose">閉じる</button></div>
+</div></div>
+
+<div class="ov" id="ovPdfOut"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="poh">
+  <h3 id="poh">工程表をPDFで保存</h3>
+  <div class="fg">
+    <label class="full">対象<select id="poSheets"></select></label>
+    <label>期間<select id="poRange"><option value="view">いま表示している期間</option><option value="all">全工程の期間（月単位）</option></select></label>
+    <label>用紙<select id="poPaper"><option value="a3">A3 横</option><option value="a4">A4 横</option></select></label>
+  </div>
+  <p style="font-size:13px;color:var(--sub);margin:10px 0 0">休日の網掛け、今日の線、終点、工程の色分けもそのまま入ります。行が多いときは自動で改ページします。</p>
+  <p class="msg" id="poMsg"></p>
+  <div class="acts"><button class="pri" id="poGo">PDFを作って保存</button><span class="sp"></span><button id="poClose">閉じる</button></div>
 </div></div>
 
 <div class="ov" id="ovConf"><div class="dlg" role="alertdialog" aria-modal="true">
@@ -752,8 +765,9 @@ document.addEventListener('click',e=>{if(!e.target.closest('#menu,#menuBtn'))$('
 function confirmBox(t,b,fn){$('cT').textContent=t;$('cB').textContent=b;$('ovConf').classList.add('on');$('cOk').onclick=()=>{closeOv('ovConf');fn()}}
 $('cNo').onclick=()=>closeOv('ovConf');
 async function saveFile(name,data){
-  if(!dl){try{const u=URL.createObjectURL(new Blob([data],{type:name.endsWith('.csv')?'text/csv':'application/json'}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000)}catch(e){$('saved').textContent='ファイル保存ができません'}return}
-  try{await dl.save({filename:name,data})}catch(e){$('saved').textContent='保存を中止しました'}
+  if(dl){try{await dl.save({filename:name,data});return true}catch(e){$('saved').textContent='保存を中止しました';return false}}
+  try{const ty=name.endsWith('.pdf')?'application/pdf':name.endsWith('.csv')?'text/csv':'application/json';const u=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type:ty}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);return true}
+  catch(e){$('saved').textContent='この表示ではファイル保存ができません';return false}
 }
 const fname=ext=>`${(st.title||'工程表').replace(/[\\/:*?"<>|]/g,'_')}_${todayS()}.${ext}`;
 $('menu').onclick=e=>{
@@ -1599,6 +1613,110 @@ $('pjGo').onclick=()=>{
   PJ.list.push({id,name});closeOv('ovProj');switchProj(id);
 };
 renderProj();
+
+/* ---- PDFで保存 ---- */
+const JSPDF='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+function loadJsPdf(){if(window.jspdf)return Promise.resolve();return new Promise((ok,ng)=>{const t=document.createElement('script');t.src=JSPDF;t.onload=ok;t.onerror=ng;document.head.appendChild(t)})}
+function openPdfOut(){
+  $('poSheets').innerHTML=`<option value="cur">この工程表（${esc(curSheet().name)}）</option>`+(st.sheets.length>1?`<option value="all">すべての工程表（${st.sheets.length}枚・工程表ごとに改ページ）</option>`:'');
+  $('poMsg').textContent='';$('poGo').disabled=false;$('ovPdfOut').classList.add('on');
+}
+$('pdfOutBtn').onclick=openPdfOut;$('poClose').onclick=()=>closeOv('ovPdfOut');
+const FONT='"BIZ UDPGothic","Hiragino Sans","Yu Gothic","Meiryo",sans-serif';
+function fitT(c,t,w){t=String(t);if(c.measureText(t).width<=w)return t;while(t.length>1&&c.measureText(t+'…').width>w)t=t.slice(0,-1);return t.length>1?t+'…':''}
+function pdfRange(sheets){
+  if($('poRange').value==='view')return [v0,v0+days-1];
+  const T=sheets.flatMap(s=>s.tasks);if(!T.length)return [v0,v0+days-1];
+  const a=Math.min(...T.map(t=>toN(t.start))),b=Math.max(...T.map(t=>toN(t.end)));
+  const da=new Date(a*DAY),db=new Date(b*DAY);
+  return [Date.UTC(da.getUTCFullYear(),da.getUTCMonth(),1)/DAY,Date.UTC(db.getUTCFullYear(),db.getUTCMonth()+1,1)/DAY-1];
+}
+function drawPdfPage(c,P){
+  const {W,H,a,b,sheet,rows,pg,pt,a3}=P,m=10,lw=a3?64:50,rowH=a3?7:6.4,nd=b-a+1;
+  c.fillStyle='#fff';c.fillRect(0,0,W,H);c.textBaseline='middle';
+  // 見出し
+  c.fillStyle='#1b1d1f';c.font=`700 ${a3?6:5}px ${FONT}`;c.textAlign='left';
+  c.fillText(fitT(c,`${st.title||'工程表'}　${sheet.name}`,W*0.55),m,m+3);
+  c.font=`400 ${a3?2.8:2.5}px ${FONT}`;c.fillStyle='#5d6266';c.textAlign='right';
+  const ymd=n=>{const d=new Date(n*DAY);return `${d.getUTCFullYear()}/${d.getUTCMonth()+1}/${d.getUTCDate()}`};
+  c.fillText(`期間 ${ymd(a)} 〜 ${ymd(b)}　　作成日 ${todayS().replace(/-/g,'/')}`,W-m,m+1.5);
+  if(validD(st.deadline))c.fillText(`${st.dlName||'終点'} ${st.deadline.replace(/-/g,'/')}`,W-m,m+5.2);
+  c.fillStyle='#f2b705';c.fillRect(m,m+7.2,W-2*m,0.8);
+  // 凡例
+  let y=m+11;const lg=new Map();sheet.tasks.forEach(t=>(t.segs||[]).forEach(g=>{if(!lg.has(g.n))lg.set(g.n,g.c)}));
+  if(lg.size){c.textAlign='left';c.font=`400 ${a3?2.4:2.2}px ${FONT}`;let x=m;for(const [n,col] of lg){const w=c.measureText(n).width+7;if(x+w>W-m){x=m;y+=4}c.fillStyle=col;c.fillRect(x,y-1.2,4,2.4);c.fillStyle='#333';c.fillText(n,x+5,y);x+=w}y+=4}
+  // 表の枠
+  const x0=m+lw,gw=W-m-x0,dw=gw/nd,hy=y,hh=dw>=2.2?9:5,ty=hy+hh;
+  const isSat=n=>new Date(n*DAY).getUTCDay()===6;
+  const rowsH=rows.length*rowH;
+  // 休日の網掛け
+  for(let i=0;i<nd;i++){const n=a+i;if(isOff(n)){c.fillStyle='#fbeaea';c.fillRect(x0+i*dw,hy,dw,hh+rowsH)}else if(isSat(n)){c.fillStyle='#eef3fb';c.fillRect(x0+i*dw,hy,dw,hh+rowsH)}}
+  // ヘッダー
+  c.fillStyle='#f4f5f2';c.fillRect(m,hy,lw,hh+0.01);
+  c.font=`400 ${a3?2.4:2.2}px ${FONT}`;c.fillStyle='#5d6266';c.textAlign='left';c.fillText('工程 / 担当',m+1.5,hy+hh-2.2);
+  c.strokeStyle='#c9ccc5';c.lineWidth=0.2;
+  for(let i=0;i<nd;i++){const n=a+i,d=new Date(n*DAY),dd=d.getUTCDate();
+    if(dd===1||i===0){let j=i;while(j<nd&&new Date((a+j)*DAY).getUTCMonth()===d.getUTCMonth())j++;
+      c.fillStyle='#1b1d1f';c.font=`700 ${a3?2.6:2.4}px ${FONT}`;c.textAlign='left';
+      const lab=(j-i)*dw>22?`${d.getUTCFullYear()}年${d.getUTCMonth()+1}月`:`${d.getUTCMonth()+1}月`;c.fillText(fitT(c,lab,(j-i)*dw-1),x0+i*dw+1,hy+2.5);
+      c.strokeStyle='#9aa0a6';c.lineWidth=0.25;c.beginPath();c.moveTo(x0+i*dw,hy);c.lineTo(x0+i*dw,ty+rowsH);c.stroke()}
+    else if(dw>=1.6){c.strokeStyle='#e3e5e0';c.lineWidth=0.12;c.beginPath();c.moveTo(x0+i*dw,hy+(hh>5?5:0));c.lineTo(x0+i*dw,ty+rowsH);c.stroke()}
+    if(hh>5&&(dw>=3.2||dd===1||dd%5===0)){c.font=`400 ${Math.min(2.3,dw*0.75)}px ${FONT}`;c.textAlign='center';c.fillStyle=isOff(n)?'#c8372d':isSat(n)?'#2d63b8':'#333';c.fillText(String(dd),x0+(i+.5)*dw,hy+7)}
+  }
+  c.strokeStyle='#9aa0a6';c.lineWidth=0.25;c.beginPath();c.moveTo(m,hy);c.lineTo(W-m,hy);c.moveTo(m,ty);c.lineTo(W-m,ty);c.moveTo(x0,hy);c.lineTo(x0,ty+rowsH);c.stroke();
+  // 行
+  const X=n=>x0+(n-a)*dw,clipL=x0,clipR=W-m;
+  rows.forEach((t,r)=>{const ry=ty+r*rowH;
+    c.fillStyle='#fff';c.fillRect(m,ry,lw,rowH);
+    c.textAlign='left';c.fillStyle='#1b1d1f';c.font=`700 ${a3?2.7:2.45}px ${FONT}`;
+    const badge=Number.isInteger(t.step)?stepBadge(t.step)+' ':'';c.fillText(fitT(c,badge+t.name,lw-3),m+1.5,ry+rowH*0.33);
+    c.font=`400 ${a3?2.1:1.95}px ${FONT}`;c.fillStyle='#5d6266';
+    c.fillText(fitT(c,`${md(t.start)}〜${md(t.end)}（${toN(t.end)-toN(t.start)+1}日）${t.who?' '+t.who:''}`,lw-3),m+1.5,ry+rowH*0.74);
+    c.strokeStyle='#e3e5e0';c.lineWidth=0.15;c.beginPath();c.moveTo(m,ry+rowH);c.lineTo(W-m,ry+rowH);c.stroke();
+    c.save();c.beginPath();c.rect(clipL,ry,clipR-clipL,rowH);c.clip();
+    const bh=rowH*0.58,by=ry+(rowH-bh)/2;
+    const box=(s,e,col,lab,done,prog)=>{const x1=Math.max(X(s),clipL-1),x2=Math.min(X(e+1),clipR+1);if(x2<=clipL||x1>=clipR)return;
+      c.fillStyle=col;c.fillRect(x1,by,Math.max(x2-x1,0.6),bh);
+      if(prog){c.fillStyle='rgba(0,0,0,.28)';c.fillRect(x1,by,(x2-x1)*prog/100,bh)}
+      if(done){c.strokeStyle='rgba(255,255,255,.55)';c.lineWidth=0.4;for(let k=x1-bh;k<x2;k+=1.6){c.beginPath();c.moveTo(k,by+bh);c.lineTo(k+bh,by);c.stroke()}}
+      return [x1,x2]};
+    c.font=`400 ${a3?2.2:2}px ${FONT}`;
+    if(t.segs&&t.segs.length){t.segs.forEach(g=>{const r2=box(toN(g.start),toN(g.end),g.c,g.n,(g.p||0)>=100);if(!r2)return;
+        c.strokeStyle='#fff';c.lineWidth=0.25;c.beginPath();c.moveTo(r2[1],by);c.lineTo(r2[1],by+bh);c.stroke();
+        const s=fitT(c,g.n,r2[1]-r2[0]-1);if(s&&r2[1]-r2[0]>4){c.fillStyle='#fff';c.textAlign='left';c.fillText(s,r2[0]+0.6,by+bh/2)}})}
+    else{const r2=box(toN(t.start),toN(t.end),t.color||'#2d63b8',t.name,false,+t.progress||0);
+      if(r2){const inW=r2[1]-r2[0]-1.2;if(c.measureText(t.name).width<=inW){c.fillStyle='#fff';c.textAlign='left';c.fillText(t.name,r2[0]+0.8,by+bh/2)}else if(r2[1]+1<clipR){c.fillStyle='#333';c.textAlign='left';c.fillText(fitT(c,t.name,clipR-r2[1]-2),r2[1]+1,by+bh/2)}}}
+    c.restore();
+  });
+  // 今日・終点
+  const T=toN(todayS());if(T>=a&&T<=b){c.strokeStyle='#f2b705';c.lineWidth=0.5;c.beginPath();c.moveTo(X(T)+dw/2,hy);c.lineTo(X(T)+dw/2,ty+rowsH);c.stroke()}
+  if(validD(st.deadline)){const D=toN(st.deadline);if(D>=a&&D<=b){const x=X(D+1);c.strokeStyle='#c8372d';c.lineWidth=0.6;c.beginPath();c.moveTo(x,hy);c.lineTo(x,ty+rowsH);c.stroke();
+    c.font=`700 ${a3?2.3:2.1}px ${FONT}`;const s=`${st.dlName||'終点'} ${md(st.deadline)}`,w=c.measureText(s).width+2;c.fillStyle='#c8372d';c.fillRect(x-w,hy,w,4);c.fillStyle='#fff';c.textAlign='right';c.fillText(s,x-1,hy+2)}}
+  if(!rows.length){c.fillStyle='#5d6266';c.font=`400 3px ${FONT}`;c.textAlign='left';c.fillText('工程がありません',x0+3,ty+5)}
+  // フッター
+  c.font=`400 ${a3?2.3:2.1}px ${FONT}`;c.fillStyle='#5d6266';c.textAlign='left';c.fillText(`${st.title||''}　${sheet.name}`,m,H-5);c.textAlign='right';c.fillText(`${pg} / ${pt}`,W-m,H-5);
+}
+$('poGo').onclick=async()=>{
+  $('poGo').disabled=true;$('poMsg').textContent='PDFを作っています…';
+  try{
+    await loadJsPdf();try{await document.fonts.load(`700 20px "BIZ UDPGothic"`);await document.fonts.load(`400 20px "BIZ UDPGothic"`)}catch(e){}
+    const a3=$('poPaper').value==='a3',W=a3?420:297,H=a3?297:210,K=a3?5.2:6.4;
+    const sheets=$('poSheets').value==='all'?st.sheets:[curSheet()];const [a,b]=pdfRange(sheets);
+    const rowH=a3?7:6.4;
+    const plan=[];sheets.forEach(sh=>{const lg=new Set();sh.tasks.forEach(t=>(t.segs||[]).forEach(g=>lg.add(g.n)));
+      const top=10+11+(lg.size?Math.ceil(lg.size/(a3?9:6))*4:0)+9,rpp=Math.max(3,Math.floor((H-10-8-top)/rowH));
+      const rows=sh.tasks;if(!rows.length)plan.push({sheet:sh,rows:[]});for(let i=0;i<rows.length;i+=rpp)plan.push({sheet:sh,rows:rows.slice(i,i+rpp)})});
+    const doc=new window.jspdf.jsPDF({orientation:'landscape',unit:'mm',format:a3?'a3':'a4',compress:true});
+    const cv=document.createElement('canvas');cv.width=Math.round(W*K);cv.height=Math.round(H*K);const ctx=cv.getContext('2d');
+    plan.forEach((p,i)=>{ctx.setTransform(K,0,0,K,0,0);drawPdfPage(ctx,{W,H,a,b,sheet:p.sheet,rows:p.rows,pg:i+1,pt:plan.length,a3});
+      if(i)doc.addPage();doc.addImage(cv.toDataURL('image/jpeg',0.93),'JPEG',0,0,W,H,undefined,'FAST')});
+    const blob=doc.output('blob');const name=`${(st.title||'工程表').replace(/[\\/:*?"<>|]/g,'_')}_${sheets.length>1?'全工程表':curSheet().name.replace(/[\\/:*?"<>|]/g,'_')}_${todayS()}.pdf`;
+    $('poMsg').textContent=`${plan.length}ページのPDFができました。保存しています…`;
+    const ok=await saveFile(name,blob);
+    $('poMsg').textContent=ok?`${plan.length}ページのPDFを保存しました。`:'保存できませんでした（保存の確認で「キャンセル」した場合も含みます）。';
+  }catch(e){$('poMsg').textContent='PDFを作れませんでした。インターネット接続を確認してもう一度お試しください。'}
+  finally{$('poGo').disabled=false}
+};
 
 /* ---- 表示オプション ---- */
 $('eStep').innerHTML='<option value="">指定なし（開始日で自動判定）</option>'+['ku','ga','in'].map(k=>`<optgroup label="${KINDS[k].nm}">`+stepsOf(k).map((x,i)=>`<option value="${KINDS[k].off+i}">${esc(stepLabel(KINDS[k].off+i))}</option>`).join('')+'</optgroup>').join('');
