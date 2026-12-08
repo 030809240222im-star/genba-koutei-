@@ -132,6 +132,11 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
 .callg{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--sub);margin-top:8px}.callg span{display:inline-flex;gap:4px;align-items:center}.callg i{width:14px;height:14px;border-radius:3px;display:inline-block}
 .c-off{background:var(--hol);border:1px solid var(--red)}.c-xoff{background:var(--red)}.c-xon{background:var(--acc)}
 @media(max-width:700px){.calcols{grid-template-columns:minmax(0,1fr)}}
+.mgp{border:1px solid var(--line2);border-radius:10px;padding:10px 12px;margin-bottom:10px}
+.mgp.cur{border-color:var(--ink);border-width:2px}
+.mgh{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.mgh b{font-size:17px}.mgh .tg{font-size:12px;padding:1px 8px;border-radius:999px;background:var(--acc);color:#1b1d1f;font-weight:700}
+.mgs{display:flex;align-items:center;gap:8px;padding:6px 0 6px 12px;border-top:1px solid var(--line)}.mgs span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mgs small{color:var(--sub)}
+.mgp button{min-height:40px}
 .menu{position:absolute;right:max(2vw,12px);z-index:15;background:var(--bg);border:1px solid var(--line2);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:6px;display:none;flex-direction:column;min-width:220px}
 .menu.on{display:flex}.menu button{border:0;text-align:left}
 .dlb{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:10px max(2vw,12px);background:var(--ink);color:var(--bg);cursor:pointer;border:0;border-radius:0;width:100%;text-align:left;min-height:56px}
@@ -188,6 +193,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
   <button id="pasteBtn" hidden>貼り付け</button>
   <button id="undo" disabled>元に戻す</button>
   <button id="pdfOutBtn">PDFで保存</button>
+  <button id="mgrBtn">工程表の管理・削除</button>
   <button id="menuBtn" aria-expanded="false">その他 ▾</button>
 </div>
 <div class="bar-tools" style="padding-top:0">
@@ -203,7 +209,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
   <button data-a="sort">開始日順に並べ替え</button>
   <button data-a="merge">【部屋名】付きの工程を部屋ごと1行にまとめる</button>
   <button data-a="clear" style="color:var(--red)">この工程表の工程をすべて消去</button>
-  <button data-a="delproj" style="color:var(--red)">この現場を削除</button>
+  <button data-a="mgr" style="color:var(--red)">工程表・現場を削除…</button>
 </div>
 <div class="tabs" id="tabs" role="tablist" aria-label="フロア・エリア"></div>
 <div class="selbar" id="selbar" hidden><b id="selN"></b><button id="sAll">すべて選択</button><button class="pri" id="sCopy">コピー</button><button id="sDel" class="danger">削除</button><span class="sp"></span><button id="sEnd">選択を終わる</button></div>
@@ -423,6 +429,13 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
   </div>
   <p id="cvInfo" style="font-size:14px;margin:12px 0 0"></p>
   <div class="acts"><button class="pri" id="cvGo">換算する</button><span class="sp"></span><button id="cvClose">閉じる</button></div>
+</div></div>
+
+<div class="ov" id="ovMgr"><div class="dlg wide" role="dialog" aria-modal="true" aria-labelledby="mgh">
+  <h3 id="mgh">工程表の管理・削除</h3>
+  <p style="margin:0 0 12px;font-size:14px;color:var(--sub)">いま開いている現場の工程表は「元に戻す」で取り消せます。現場ごとの削除、ほかの現場の工程表の削除は元に戻せません。心配なときは先に「その他」→「バックアップを保存」をしてください。</p>
+  <div id="mgList"></div>
+  <div class="acts"><span class="sp"></span><button id="mgClose">閉じる</button></div>
 </div></div>
 
 <div class="ov" id="ovConf"><div class="dlg" role="alertdialog" aria-modal="true">
@@ -800,8 +813,7 @@ $('menu').onclick=e=>{
   }
   if(a==='conv'){openConv();return}
   if(a==='sort'){const prev=snap();st.tasks.sort((x,y)=>toN(x.start)-toN(y.start)||toN(x.end)-toN(y.end));commit(prev)}
-  if(a==='delproj'){if(PJ.list.length<2){$('saved').textContent='現場が1つだけのため削除できません';return}
-    confirmBox(`現場「${st.title||'無題の現場'}」を削除しますか？`,'この現場のすべての工程表と休日設定が消えます。元に戻せません。',()=>{try{localStorage.removeItem('koutei-p-'+PJ.cur)}catch(e){}PJ.list=PJ.list.filter(x=>x.id!==PJ.cur);switchProj(PJ.list[0].id)})}
+  if(a==='mgr'){openMgr();return}
   if(a==='clear')confirmBox('すべての工程を消去しますか？','「元に戻す」で取り消せます。',()=>{const prev=snap();st.tasks=[];commit(prev)});
 };
 $('fJson').onchange=async()=>{
@@ -1504,7 +1516,7 @@ let shEdit=null;
 function openSheet(id){
   shEdit=id;const x=st.sheets.find(y=>y.id===id);
   $('shh').textContent=x?'工程表の設定':'フロア・エリアを追加';$('shName').value=x?x.name:'';
-  $('shDup').hidden=!x;$('shDel').hidden=!x||st.sheets.length<2;$('ovSheet').classList.add('on');setTimeout(()=>$('shName').focus(),30);
+  $('shDup').hidden=!x;$('shDel').hidden=!x;$('ovSheet').classList.add('on');setTimeout(()=>$('shName').focus(),30);
 }
 $('shClose').onclick=()=>closeOv('ovSheet');
 $('shSave').onclick=()=>{
@@ -1515,7 +1527,7 @@ $('shSave').onclick=()=>{
 };
 $('shName').addEventListener('keydown',e=>{if(e.key==='Enter')$('shSave').click()});
 $('shDel').onclick=()=>{const x=st.sheets.find(y=>y.id===shEdit);if(!x)return;closeOv('ovSheet');
-  confirmBox(`「${x.name}」を削除しますか？`,`この工程表の${x.tasks.length}件の工程も消えます。「元に戻す」で取り消せます。`,()=>{const prev=snap();st.sheets=st.sheets.filter(y=>y!==x);st.cur=st.sheets[0].id;sel.clear();commit(prev)})};
+  confirmBox(`「${x.name}」を削除しますか？`,`この工程表の${x.tasks.length}件の工程も消えます。「元に戻す」で取り消せます。`,()=>delSheet(x.id))};
 $('shDup').onclick=()=>{const x=st.sheets.find(y=>y.id===shEdit);if(!x)return;closeOv('ovSheet');openPaste(x.tasks,`「${x.name}」の工程${x.tasks.length}件を複製します。`,true)};
 
 /* ---- 選択・コピー・貼り付け ---- */
@@ -1766,6 +1778,40 @@ function openConv(){
 ['cvSheets','cvAnchor'].forEach(id=>$(id).addEventListener('change',convInfo));
 $('cvClose').onclick=()=>closeOv('ovConv');
 $('cvGo').onclick=()=>{const P=convPlan();if(!P.n)return;const prev=snap();P.res.forEach(({t,ns,ne})=>{t.start=toS(ns);t.end=toS(ne)});closeOv('ovConv');commit(prev);jumpTo();$('saved').textContent=`${P.n}件を実働日数に換算しました`};
+
+/* ---- 工程表の管理・削除 ---- */
+function delSheet(id){
+  const prev=snap();st.sheets=st.sheets.filter(y=>y.id!==id);
+  if(!st.sheets.length)st.sheets=[{id:uid(),name:'1F',tasks:[]}];
+  st.cur=st.sheets.some(y=>y.id===st.cur)?st.cur:st.sheets[0].id;sel.clear();commit(prev);
+}
+const readPj=id=>{try{return JSON.parse(localStorage.getItem('koutei-p-'+id))}catch(e){return null}};
+function openMgr(){mgDraw();$('ovMgr').classList.add('on')}
+function mgDraw(){
+  $('mgList').innerHTML=PJ.list.map(p=>{const cur=p.id===PJ.cur,d=cur?st:readPj(p.id),sh=(d&&d.sheets)||[],title=cur?(st.title||'無題の現場'):(p.name||(d&&d.title)||'無題の現場');
+    const n=sh.reduce((a,x)=>a+(x.tasks||[]).length,0);
+    return `<div class="mgp${cur?' cur':''}"><div class="mgh"><b>${esc(title)}</b>${cur?'<span class="tg">表示中</span>':''}<small style="color:var(--sub)">工程表${sh.length}枚・工程${n}件</small><span class="sp" style="flex:1"></span>${cur?'':`<button data-open="${esc(p.id)}">開く</button>`}<button class="danger" data-delp="${esc(p.id)}">現場を削除</button></div>`+
+      sh.map(x=>`<div class="mgs"><span>${esc(x.name)} <small>${(x.tasks||[]).length}件</small></span>${cur?`<button data-clr="${esc(x.id)}">工程だけ消す</button>`:''}<button class="danger" data-dels="${esc(p.id)}|${esc(x.id)}">工程表を削除</button></div>`).join('')+'</div>'}).join('');
+}
+$('mgClose').onclick=()=>closeOv('ovMgr');
+$('mgList').addEventListener('click',e=>{
+  const o=e.target.closest('[data-open]');if(o){save();switchProj(o.dataset.open);mgDraw();return}
+  const c=e.target.closest('[data-clr]');if(c){const x=st.sheets.find(y=>y.id===c.dataset.clr);if(!x)return;
+    confirmBox(`「${x.name}」の工程をすべて消しますか？`,`工程${x.tasks.length}件を消して、空の工程表にします。「元に戻す」で取り消せます。`,()=>{const prev=snap();x.tasks=[];sel.clear();commit(prev);mgDraw()});return}
+  const ds=e.target.closest('[data-dels]');if(ds){const [pid,sid]=ds.dataset.dels.split('|');
+    if(pid===PJ.cur){const x=st.sheets.find(y=>y.id===sid);if(!x)return;confirmBox(`工程表「${x.name}」を削除しますか？`,`工程${x.tasks.length}件も消えます。`+(st.sheets.length===1?'最後の1枚なので、空の「1F」が新しくできます。':'')+'「元に戻す」で取り消せます。',()=>{delSheet(sid);mgDraw()})}
+    else{const d=readPj(pid);const x=d&&d.sheets&&d.sheets.find(y=>y.id===sid);if(!x)return;confirmBox(`工程表「${x.name}」を削除しますか？`,`別の現場の工程表です。工程${(x.tasks||[]).length}件も消え、元に戻せません。`,()=>{d.sheets=d.sheets.filter(y=>y.id!==sid);if(!d.sheets.length)d.sheets=[{id:uid(),name:'1F',tasks:[]}];if(!d.sheets.some(y=>y.id===d.cur))d.cur=d.sheets[0].id;try{localStorage.setItem('koutei-p-'+pid,JSON.stringify(d))}catch(e){}mgDraw()})}
+    return}
+  const dp=e.target.closest('[data-delp]');if(dp){const pid=dp.dataset.delp,p=PJ.list.find(x=>x.id===pid),title=pid===PJ.cur?(st.title||'無題の現場'):(p&&p.name)||'無題の現場';
+    confirmBox(`現場「${title}」を削除しますか？`,'この現場のすべての工程表・休日設定・基本工程が消えます。元に戻せません。'+(PJ.list.length===1?'最後の現場なので、空の現場が新しくできます。':''),()=>{
+      try{localStorage.removeItem('koutei-p-'+pid)}catch(e){}
+      PJ.list=PJ.list.filter(x=>x.id!==pid);
+      if(!PJ.list.length){const id=uid();PJ.list=[{id,name:''}];try{localStorage.setItem('koutei-p-'+id,JSON.stringify(blankState()))}catch(e){}switchProj(id)}
+      else if(pid===PJ.cur)switchProj(PJ.list[0].id);
+      else{try{localStorage.setItem('koutei-projects',JSON.stringify(PJ))}catch(e){}renderProj()}
+      mgDraw()})}
+});
+$('mgrBtn').onclick=openMgr;
 
 /* ---- 表示オプション ---- */
 $('eStep').innerHTML='<option value="">指定なし（開始日で自動判定）</option>'+['ku','ga','in'].map(k=>`<optgroup label="${KINDS[k].nm}">`+stepsOf(k).map((x,i)=>`<option value="${KINDS[k].off+i}">${esc(stepLabel(KINDS[k].off+i))}</option>`).join('')+'</optgroup>').join('');
