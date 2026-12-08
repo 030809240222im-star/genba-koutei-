@@ -199,6 +199,7 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
   <button data-a="json">バックアップを保存（JSON・全工程表）</button>
   <button data-a="csv">CSVで書き出し</button>
   <button data-a="load">バックアップから復元</button>
+  <button data-a="conv">既存の工程を実働日数に換算…</button>
   <button data-a="sort">開始日順に並べ替え</button>
   <button data-a="merge">【部屋名】付きの工程を部屋ごと1行にまとめる</button>
   <button data-a="clear" style="color:var(--red)">この工程表の工程をすべて消去</button>
@@ -411,6 +412,17 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
   <p style="font-size:13px;color:var(--sub);margin:10px 0 0">休日の網掛け、今日の線、終点、工程の色分けもそのまま入ります。行が多いときは自動で改ページします。</p>
   <p class="msg" id="poMsg"></p>
   <div class="acts"><button class="pri" id="poGo">PDFを作って保存</button><span class="sp"></span><button id="poClose">閉じる</button></div>
+</div></div>
+
+<div class="ov" id="ovConv"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="cvh">
+  <h3 id="cvh">既存の工程を実働日数に換算</h3>
+  <p style="margin:0 0 12px;font-size:14px;color:var(--sub)">これまで暦日で並べた工程を、各工程の日数を実働日として数え直し、休日の分だけ日付を伸ばします。工程の並びと重なり方はそのまま保ちます。部屋・階・面ごとの1行バーは、もともと実働日で作っているので対象外です。</p>
+  <div class="fg">
+    <label class="full">対象<select id="cvSheets"></select></label>
+    <label class="full">基準にする日<select id="cvAnchor"><option value="start">最初の工程の開始日を固定（後ろに伸ばす）</option><option value="end">最後の工程の終了日を固定（前に伸ばす＝逆算）</option></select></label>
+  </div>
+  <p id="cvInfo" style="font-size:14px;margin:12px 0 0"></p>
+  <div class="acts"><button class="pri" id="cvGo">換算する</button><span class="sp"></span><button id="cvClose">閉じる</button></div>
 </div></div>
 
 <div class="ov" id="ovConf"><div class="dlg" role="alertdialog" aria-modal="true">
@@ -786,6 +798,7 @@ $('menu').onclick=e=>{
     const rooms=[...grp].map(([room,L])=>{L.sort((a,b)=>toN(a.t.start)-toN(b.t.start));const r={id:uid(),name:room,who:'',segs:L.map((x,i)=>({n:x.n,start:x.t.start,end:x.t.end,c:x.t.color||procCol(x.n,i),p:(+x.t.progress||0)>=100?100:0}))};syncSegs(r);return r});
     st.tasks=rest.concat(rooms);commit(prev);
   }
+  if(a==='conv'){openConv();return}
   if(a==='sort'){const prev=snap();st.tasks.sort((x,y)=>toN(x.start)-toN(y.start)||toN(x.end)-toN(y.end));commit(prev)}
   if(a==='delproj'){if(PJ.list.length<2){$('saved').textContent='現場が1つだけのため削除できません';return}
     confirmBox(`現場「${st.title||'無題の現場'}」を削除しますか？`,'この現場のすべての工程表と休日設定が消えます。元に戻せません。',()=>{try{localStorage.removeItem('koutei-p-'+PJ.cur)}catch(e){}PJ.list=PJ.list.filter(x=>x.id!==PJ.cur);switchProj(PJ.list[0].id)})}
@@ -1723,6 +1736,36 @@ $('poGo').onclick=async()=>{
   }catch(e){$('poMsg').textContent='PDFを作れませんでした。インターネット接続を確認してもう一度お試しください。'}
   finally{$('poGo').disabled=false}
 };
+
+/* ---- 既存工程を実働日数に換算 ---- */
+const prevWork=n=>{let c=n,g=0;while(!isWork(c)&&g++<60)c--;return c};
+const backWork=(n,k)=>{let c=n,g=0;while(k>0&&g++<3000){c--;if(isWork(c))k--}return c};
+function convPlan(){
+  const sheets=$('cvSheets').value==='all'?st.sheets:[curSheet()],anc=$('cvAnchor').value;
+  const T=sheets.flatMap(sh=>sh.tasks.filter(t=>!(t.segs&&t.segs.length)));
+  if(!T.length)return {n:0,skip:sheets.flatMap(sh=>sh.tasks).length};
+  const a0=Math.min(...T.map(t=>toN(t.start))),b0=Math.max(...T.map(t=>toN(t.end)));
+  const res=T.map(t=>{const s=toN(t.start),e=toN(t.end),d=e-s+1;let ns,ne;
+    if(anc==='start'){ns=s===a0?nextWork(a0):addWork(nextWork(a0),s-a0);ne=addWork(ns,d-1)}
+    else{const bE=prevWork(b0);ne=backWork(bE,b0-e);ns=backWork(ne,d-1)}
+    return {t,ns,ne}});
+  return {n:T.length,skip:sheets.flatMap(sh=>sh.tasks).length-T.length,res,a0,b0,a1:Math.min(...res.map(r=>r.ns)),b1:Math.max(...res.map(r=>r.ne))};
+}
+function convInfo(){
+  if(st.skipOff===false){$('cvInfo').textContent='「休日を飛ばして日数を数える」がオフになっているため、換算しても日付は変わりません（部屋・階ごと工程の画面でオンにできます）。';$('cvGo').disabled=true;return}
+  const P=convPlan();
+  if(!P.n){$('cvInfo').textContent=P.skip?'換算が必要な工程はありません（1行バーの工程はすでに実働日です）。':'工程がありません。';$('cvGo').disabled=true;return}
+  const ymd=n=>wdS(toS(n));
+  $('cvInfo').textContent=`${P.n}件の工程を換算します${P.skip?`（1行バー${P.skip}件は対象外）`:''}。期間 ${ymd(P.a0)}〜${ymd(P.b0)} → ${ymd(P.a1)}〜${ymd(P.b1)}`+(validD(st.deadline)&&P.b1>toN(st.deadline)?`　※${st.dlName||'終点'}（${md(st.deadline)}）を超えます。「最後の工程の終了日を固定」も検討してください。`:'。')+'「元に戻す」で取り消せます。';
+  $('cvGo').disabled=false;
+}
+function openConv(){
+  $('cvSheets').innerHTML=`<option value="cur">この工程表（${esc(curSheet().name)}）</option>`+(st.sheets.length>1?`<option value="all">すべての工程表（${st.sheets.length}枚）</option>`:'');
+  convInfo();$('ovConv').classList.add('on');
+}
+['cvSheets','cvAnchor'].forEach(id=>$(id).addEventListener('change',convInfo));
+$('cvClose').onclick=()=>closeOv('ovConv');
+$('cvGo').onclick=()=>{const P=convPlan();if(!P.n)return;const prev=snap();P.res.forEach(({t,ns,ne})=>{t.start=toS(ns);t.end=toS(ne)});closeOv('ovConv');commit(prev);jumpTo();$('saved').textContent=`${P.n}件を実働日数に換算しました`};
 
 /* ---- 表示オプション ---- */
 $('eStep').innerHTML='<option value="">指定なし（開始日で自動判定）</option>'+['ku','ga','in'].map(k=>`<optgroup label="${KINDS[k].nm}">`+stepsOf(k).map((x,i)=>`<option value="${KINDS[k].off+i}">${esc(stepLabel(KINDS[k].off+i))}</option>`).join('')+'</optgroup>').join('');
